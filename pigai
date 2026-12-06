@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# pigai CLI 启动器
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+exec python3 -I "$HERE/pigai_cli/cli.py" "$@"
