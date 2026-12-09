@@ -575,6 +575,8 @@ def cmd_checkgpt(args) -> int:
     text = read_text(args.file).replace("\r", "").strip()
     if not text:
         die("内容为空")
+    if not text.isascii():
+        die("仅支持纯英文文本；请求体按 latin-1 编码，含非 ASCII 字符会被接口拒绝（400）")
 
     s = new_session()
     s.headers.update({"Origin": BASE, "X-Requested-With": "XMLHttpRequest",
