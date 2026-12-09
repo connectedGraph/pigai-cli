@@ -12,6 +12,7 @@ pigai submit <rid> -f essay.txt  提交作文并等待分析
 pigai result <eid>   查看分数
 pigai grade -f essay.txt         免登录批改（公开快速体验接口）
 pigai checkgpt essay.txt         AI 检测（旧 checkGTP2 接口）
+pigai pen <recon|dir|param|idor|auth|rate|report>   渗透测试扩展
 pigai logout / debug <url>
 ```
 
@@ -165,12 +166,47 @@ CLI 同时打印每行判定和这个总分；`whole` 模式额外打印「整�
   body 为 `email_encrypt` + `password_encrypt`（同一个 RSA 公钥），成功会返回 `re` 字段；可作账密登录的接口版备选。
 - 登录表单里的 `checkhash` 当前为空也能通过；真正卡住的是 Referer。
 
+## 渗透测试扩展
+
+`pigai pen` 复用主流程的会话层（cookie、UA、Referer、超时、代理），目标由 `PIGAI_BASE` 指定，
+默认 `https://www.pigai.org`。六个阶段各自可独立运行，最后用 `report` 汇总。
+
+```
+pigai pen recon [path]          指纹、cookie 属性、页面端点数、敏感路径探测
+pigai pen dir [paths...]        目录与文件探测（软 404 基线 + 多线程）
+pigai pen param <path> -p a,b   GET/POST 参数注入（反射、报错、模板、穿越、命令拼接）
+pigai pen idor <template>       数字主键枚举，按响应相似度判定离群
+pigai pen auth <paths...>       登录态与匿名响应对照，判定鉴权缺失
+pigai pen rate <path>           并发数与限速行为
+pigai pen report findings.json  汇总为 HTML 报告
+```
+
+公共参数：`-H 'K: V'`（可重复）、`--no-cookie`、`-t/--timeout`、`--proxy`、`--delay`、`-o/--out`、`--json`。
+
+输出约定：
+
+- 过程信息写 stderr；加 `--json` 时 stdout 只有 findings 数组，可直接管道给 `jq`。
+- `-o` 指定的 findings 文件按批次累加，不覆盖历史结果。
+- `dir` 只把非本站真实 404 的响应计为命中，软 404 基线自动排除；`-s all` 可查看 404 明细。
+- `param` 在基准响应非 2xx/3xx 时跳过该参数，避免对无效路径下结论。
+- `auth` 以匿名与登录态响应的相似度判定鉴权缺失，可用 `--marker` 指定敏感标记词。
+
+## 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 1 | 一般错误：文件缺失、未登录、站点拒绝、请求失败 |
+| 2 | `result` 未取到分数（作文仍在分析或 eid 无效） |
+
 ## 已知问题
 
 - `xgptdetect` 上游 504。
 - `gpt8000` 缺 Origin 会 403。
 - 快速体验偶发排队，`grade --timeout` 可调大。
 - 很短的作文结果页只显示等级（如「不及格」）而没有数字分，`result` 会显示等级。
+- `result` 对仍在分析的 eid 只作提示并以码 2 退出，需要稍后重试。
+- `pen report` 要求 findings 文件存在且顶层为 JSON 数组，否则报错退出。
 - 账号密码登录需账号本身密码正确；学生号 + 错密码会走 `psw_error`。
 
 ## 自测沙盒：反复改同一篇

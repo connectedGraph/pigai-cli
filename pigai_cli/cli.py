@@ -18,6 +18,9 @@ import sys
 import time
 import urllib.parse
 
+# -I 隔离模式下脚本目录不进 sys.path，显式补上以导入同目录模块
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 import requests
 
 try:
@@ -76,6 +79,23 @@ def save_json(path: str, data) -> None:
 def die(msg: str, code: int = 1):
     print("错误: " + msg, file=sys.stderr)
     raise SystemExit(code)
+
+
+def read_text(path: str) -> str:
+    """读取 UTF-8 文本；文件缺失或不可读时报错退出，不抛裸异常。"""
+    p = os.path.expanduser(path)
+    try:
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        die("文件不存在: " + p)
+    except IsADirectoryError:
+        die("目标不是文件: " + p)
+    except UnicodeDecodeError:
+        die("文件不是 UTF-8 文本: " + p)
+    except OSError as e:
+        die(f"读取失败 {p}: {e}")
+    raise AssertionError("unreachable")
 
 
 def rsa_encrypt(plain: str) -> str:
@@ -400,6 +420,8 @@ def cmd_show(args) -> int:
         with open(args.dump, "w", encoding="utf-8") as f:
             f.write(html)
         print("HTML 已保存:", args.dump)
+    if not meta["title"] and not meta["request"] and not meta["eid"]:
+        die(f"作文号 {args.rid} 不存在或无权访问")
     print("作文号:", args.rid)
     print("标题:", meta["title"] or "?")
     if meta["request"]:
@@ -431,8 +453,7 @@ def analysis_ready(html: str) -> bool:
 
 
 def cmd_submit(args) -> int:
-    with open(args.file, encoding="utf-8") as f:
-        content = f.read().strip()
+    content = read_text(args.file).strip()
     if not content:
         die("作文内容为空")
 
@@ -528,10 +549,14 @@ def cmd_result(args) -> int:
     elif label:
         print("等级:", label)
     else:
-        from bs4 import BeautifulSoup
         soup = BeautifulSoup(r.text, "lxml")
         txt = " ".join(soup.get_text(" ", strip=True).split())
         print(txt[:500])
+        if args.dump:
+            with open(args.dump, "w", encoding="utf-8") as f:
+                f.write(r.text)
+            print("HTML 已保存:", args.dump)
+        die("未取到分数，作文可能仍在分析或 eid 无效", code=2)
     if args.dump:
         with open(args.dump, "w", encoding="utf-8") as f:
             f.write(r.text)
@@ -547,8 +572,7 @@ def cmd_checkgpt(args) -> int:
     - sentence: POST JSON 数组（按句号切句）→ 逐句判定（checkGTP2 原口径）
     必须带 Origin，否则 openresty 403。
     """
-    with open(args.file, encoding="utf-8") as f:
-        text = f.read().replace("\r", "").strip()
+    text = read_text(args.file).replace("\r", "").strip()
     if not text:
         die("内容为空")
 
@@ -617,8 +641,7 @@ def cmd_checkgpt(args) -> int:
 
 def cmd_grade(args) -> int:
     """免登录批改：pStart 入队，轮询 pEnd 取报告（公开快速体验接口）。"""
-    with open(args.file, encoding="utf-8") as f:
-        text = f.read().strip()
+    text = read_text(args.file).strip()
     if not text:
         die("作文内容为空")
     if len(text.split()) > 500 and not args.force:
@@ -685,12 +708,25 @@ def cmd_grade(args) -> int:
 def cmd_debug(args) -> int:
     """保存原始响应，便于排查。"""
     s = new_session()
-    url = args.url if args.url.startswith("http") else BASE + args.url
-    r = s.get(url, timeout=30)
+    raw = args.url.strip()
+    if re.match(r"^https?://", raw, re.I):
+        url = raw
+    elif raw.startswith("/"):
+        url = BASE.rstrip("/") + raw
+    else:
+        url = urllib.parse.urljoin(BASE.rstrip("/") + "/", raw)
+    try:
+        r = s.get(url, timeout=30)
+    except requests.RequestException as e:
+        die(f"请求失败 {url}: {e.__class__.__name__}: {str(e)[:200]}")
     print("HTTP", r.status_code, r.url, len(r.content))
+    if r.history:
+        print("重定向:", " → ".join([h.url for h in r.history] + [r.url]))
     with open(args.out, "wb") as f:
         f.write(r.content)
     print("已保存:", args.out)
+    if r.status_code >= 400:
+        die(f"目标返回 HTTP {r.status_code}，响应已保存供排查")
     return 0
 
 
@@ -757,6 +793,13 @@ def build_parser() -> argparse.ArgumentParser:
     db.add_argument("url")
     db.add_argument("-o", "--out", default="page.html")
     db.set_defaults(func=cmd_debug)
+
+    # 渗透测试扩展（目标由 PIGAI_BASE 指定）
+    try:
+        import pentest
+        pentest.register(sub, sys.modules[__name__])
+    except ImportError as e:  # pragma: no cover
+        print("警告: pen 子命令加载失败:", e, file=sys.stderr)
     return p
 
 
